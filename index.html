@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Погода — мой простой сайт</title>
+<meta name="description" content="Бесплатный сайт погоды: текущая погода и прогноз на 7 дней. Поиск по городу и по геолокации.">
+<style>
+  :root { --bg:#0f1220; --card:#171a2b; --text:#e9ecf1; --muted:#a7b0c3; --accent:#5dd3ff; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,Cantarell,"Noto Sans",sans-serif; background:linear-gradient(180deg,#0b0e1a, #12162a 50%, #0b0e1a); color:var(--text); }
+  header { padding:24px 16px; max-width:980px; margin:0 auto; display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; }
+  h1 { font-size:20px; margin:0; letter-spacing:.3px; color:#fff; }
+  .search { display:flex; gap:8px; flex:1; max-width:640px; }
+  .search input { flex:1; padding:12px 14px; border-radius:12px; border:1px solid #2a2f4a; background:#0e1223; color:var(--text); outline:none; }
+  .search button { padding:12px 16px; border:none; border-radius:12px; background:var(--accent); color:#08202a; font-weight:700; cursor:pointer; }
+  .search button.secondary { background:#0e1223; color:var(--text); border:1px solid #2a2f4a; }
+  main { max-width:980px; margin:0 auto; padding:0 16px 32px; }
+  .cards { display:grid; grid-template-columns:1fr; gap:16px; }
+  @media (min-width:820px){ .cards { grid-template-columns:1.2fr .8fr; } }
+  .card { background:var(--card); border:1px solid #262b44; border-radius:16px; padding:16px; box-shadow:0 10px 30px rgba(0,0,0,.25); }
+  .current { display:flex; align-items:center; gap:16px; }
+  .temp { font-size:56px; font-weight:800; line-height:1; }
+  .now-col { display:flex; flex-direction:column; gap:6px; }
+  .muted { color:var(--muted); font-size:14px; }
+  .grid { display:grid; grid-template-columns:repeat(2,1fr); gap:8px; margin-top:12px; }
+  .pill { background:#0e1223; border:1px solid #202646; padding:10px 12px; border-radius:12px; font-size:14px; }
+  .daily { display:grid; grid-template-columns:repeat(auto-fit, minmax(120px,1fr)); gap:10px; }
+  .day { background:#0e1223; border:1px solid #202646; padding:12px; border-radius:12px; text-align:center; }
+  .day h4 { margin:0 0 6px 0; font-size:14px; font-weight:700; color:#fff; }
+  .big { font-size:18px; font-weight:700; }
+  footer { text-align:center; color:var(--muted); font-size:12px; margin-top:24px; }
+  .city { font-weight:700; color:#fff; }
+  .wicon { font-size:36px; }
+  a { color:var(--accent); text-decoration:none; }
+  .error { color:#ff8a8a; margin-top:8px; }
+</style>
+</head>
+<body>
+  <header>
+    <h1>Погода</h1>
+    <form class="search" id="searchForm">
+      <input id="cityInput" placeholder="Введите город (например, Берлин)" aria-label="Введите город" />
+      <button type="submit">Найти</button>
+      <button type="button" id="geoBtn" class="secondary" title="Использовать моё местоположение">Гео</button>
+    </form>
+  </header>
+
+  <main>
+    <div class="cards">
+      <section class="card">
+        <div class="current">
+          <div class="wicon" id="iconNow">⛅</div>
+          <div class="now-col">
+            <div class="temp" id="tempNow">—°</div>
+            <div class="muted">Город: <span class="city" id="cityNow">—</span></div>
+            <div class="muted" id="descNow">—</div>
+          </div>
+        </div>
+        <div class="grid">
+          <div class="pill">Ощущается как: <span id="feels">—°</span></div>
+          <div class="pill">Ветер: <span id="wind">— м/с</span></div>
+          <div class="pill">Влажность: <span id="humidity">—%</span></div>
+          <div class="pill">Осадки (час): <span id="precip">— мм</span></div>
+        </div>
+        <div class="error" id="errorBox" style="display:none;"></div>
+      </section>
+
+      <section class="card">
+        <h3 style="margin-top:0;">Прогноз на 7 дней</h3>
+        <div class="daily" id="dailyBox"></div>
+      </section>
+    </div>
+
+    <footer>
+      Данные: <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Open‑Meteo</a>. Этот сайт не требует API‑ключей.
+    </footer>
+  </main>
+
+<script>
+const cityEl = document.getElementById('cityNow');
+const tempEl = document.getElementById('tempNow');
+const descEl = document.getElementById('descNow');
+const feelsEl = document.getElementById('feels');
+const windEl = document.getElementById('wind');
+const humidEl = document.getElementById('humidity');
+const precipEl = document.getElementById('precip');
+const iconEl = document.getElementById('iconNow');
+const dailyBox = document.getElementById('dailyBox');
+const errorBox = document.getElementById('errorBox');
+const searchForm = document.getElementById('searchForm');
+const cityInput = document.getElementById('cityInput');
+const geoBtn = document.getElementById('geoBtn');
+
+const WMO = {
+  0: ['Ясно','☀️'],
+  1: ['Преимущественно ясно','🌤️'],
+  2: ['Переменная облачность','⛅'],
+  3: ['Пасмурно','☁️'],
+  45: ['Туман','🌫️'],
+  48: ['Изморось (туман)','🌫️'],
+  51: ['Лёгкая морось','🌦️'],
+  53: ['Умеренная морось','🌦️'],
+  55: ['Сильная морось','🌧️'],
+  56: ['Лёгкая ледяная морось','🌧️'],
+  57: ['Сильная ледяная морось','🌧️'],
+  61: ['Лёгкий дождь','🌧️'],
+  63: ['Умеренный дождь','🌧️'],
+  65: ['Сильный дождь','🌧️'],
+  66: ['Лёгкий ледяной дождь','🌧️'],
+  67: ['Сильный ледяной дождь','🌧️'],
+  71: ['Лёгкий снег','🌨️'],
+  73: ['Умеренный снег','🌨️'],
+  75: ['Сильный снег','❄️'],
+  77: ['Ледяные зерна','🌨️'],
+  80: ['Ливневый дождь (слаб.)','🌧️'],
+  81: ['Ливневый дождь (умер.)','🌧️'],
+  82: ['Ливневый дождь (сильн.)','⛈️'],
+  85: ['Снежные ливни (слаб./умер.)','🌨️'],
+  86: ['Снежные ливни (сильн.)','❄️'],
+  95: ['Гроза','⛈️'],
+  96: ['Гроза с градом (слаб./умер.)','⛈️'],
+  99: ['Гроза с градом (сильн.)','⛈️']
+};
+
+function fmtTemp(v){ return Math.round(v) + '°C'; }
+function fmtMs(v){ return Math.round(v) + ' м/с'; }
+function fmtPct(v){ return Math.round(v) + '%'; }
+function fmtMm(v){ return (v ?? 0).toFixed(1) + ' мм'; }
+
+function dayName(dateStr){
+  const d = new Date(dateStr);
+  const fmt = new Intl.DateTimeFormat('ru-RU', { weekday:'short', day:'2-digit', month:'2-digit' });
+  return fmt.format(d);
+}
+
+async function geocodeCity(name){
+  const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(name)}&count=1&language=ru&format=json`;
+  const r = await fetch(url);
+  if(!r.ok) throw new Error('Ошибка геокодирования');
+  const j = await r.json();
+  if(!j.results || !j.results.length) throw new Error('Город не найден');
+  const g = j.results[0];
+  return { lat:g.latitude, lon:g.longitude, city:g.name, country:g.country_code };
+}
+
+async function loadWeather(lat, lon, label){
+  errorBox.style.display = 'none';
+  const params = new URLSearchParams({
+    latitude: lat, longitude: lon,
+    current: 'temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,wind_speed_10m',
+    hourly: 'precipitation',
+    daily: 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum',
+    timezone: 'auto',
+    forecast_days: '7'
+  });
+  const url = `https://api.open-meteo.com/v1/forecast?${params.toString()}`;
+  const r = await fetch(url);
+  if(!r.ok) throw new Error('Не удалось получить прогноз');
+  const j = await r.json();
+
+  const c = j.current;
+  const code = c.weather_code;
+  const [desc, icon] = WMO[code] || ['Погода', '⛅'];
+
+  cityEl.textContent = label;
+  tempEl.textContent = fmtTemp(c.temperature_2m);
+  descEl.textContent = desc;
+  feelsEl.textContent = fmtTemp(c.apparent_temperature);
+  windEl.textContent = fmtMs(c.wind_speed_10m);
+  humidEl.textContent = fmtPct(c.relative_humidity_2m);
+  // precipitation from current may be undefined; we also check last hourly value
+  let prec = c.precipitation;
+  if (prec == null && j.hourly && j.hourly.precipitation && j.hourly.precipitation.length) {
+    prec = j.hourly.precipitation[0];
+  }
+  precipEl.textContent = fmtMm(prec);
+  iconEl.textContent = icon;
+
+  dailyBox.innerHTML = '';
+  const d = j.daily;
+  for(let i=0;i<d.time.length;i++){
+    const day = document.createElement('div');
+    day.className = 'day';
+    const code = d.weather_code[i];
+    const [dDesc, dIcon] = WMO[code] || ['—','⛅'];
+    day.innerHTML = `
+      <h4>${dayName(d.time[i])}</h4>
+      <div style="font-size:26px;line-height:1.1">${dIcon}</div>
+      <div class="muted" style="min-height:18px">${dDesc}</div>
+      <div class="big">${Math.round(d.temperature_2m_max[i])}° / ${Math.round(d.temperature_2m_min[i])}°</div>
+      <div class="muted">Осадки: ${(d.precipitation_sum[i] ?? 0).toFixed(1)} мм</div>
+    `;
+    dailyBox.appendChild(day);
+  }
+}
+
+searchForm.addEventListener('submit', async (e)=>{
+  e.preventDefault();
+  const q = cityInput.value.trim();
+  if(!q) return;
+  try{
+    const {lat, lon, city, country} = await geocodeCity(q);
+    await loadWeather(lat, lon, `${city}${country ? ', ' + country : ''}`);
+  }catch(err){
+    errorBox.textContent = err.message || 'Ошибка';
+    errorBox.style.display = 'block';
+  }
+});
+
+geoBtn.addEventListener('click', ()=>{
+  errorBox.style.display = 'none';
+  if(!navigator.geolocation){
+    errorBox.textContent = 'Геолокация не поддерживается.';
+    errorBox.style.display = 'block';
+    return;
+  }
+  navigator.geolocation.getCurrentPosition(async (pos)=>{
+    const { latitude:lat, longitude:lon } = pos.coords;
+    try{
+      await loadWeather(lat, lon, 'Моё местоположение');
+    }catch(err){
+      errorBox.textContent = err.message || 'Ошибка';
+      errorBox.style.display = 'block';
+    }
+  }, (err)=>{
+    errorBox.textContent = 'Не удалось получить доступ к геолокации.';
+    errorBox.style.display = 'block';
+  }, { enableHighAccuracy:true, timeout:10000, maximumAge:60000 });
+});
+
+// Старт: покажем Берлин
+(async ()=>{
+  try{
+    const {lat, lon, city, country} = await geocodeCity('Berlin');
+    await loadWeather(lat, lon, `${city}, ${country}`);
+  }catch(e){
+    // молча
+  }
+})();
+</script>
+</body>
+</html>
